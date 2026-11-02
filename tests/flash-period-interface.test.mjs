@@ -8,18 +8,23 @@ import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { unzipSync, strFromU8 } from "fflate";
 import { demoWorkspace } from "../src/demo.ts";
 
-test("production UI carries the last month's Flash into preview, generated mail, Excel and saved history", async () => {
+test("production UI carries combined and isolated Flashes into mail, Excel and saved history", async () => {
   const html = await readFile(new URL("../dist/index.html", import.meta.url), "utf8");
   const asset = html.match(/src="(\/assets\/index-[^"]+\.js)"/)[1];
   const code = await readFile(new URL("../dist" + asset, import.meta.url), "utf8");
   const template = await readFile(new URL("../public/Outlook-Emails-Template-v1.xlsm", import.meta.url));
-  for (const [count, flash] of [[10, "1st"], [20, "2nd"]]) {
+  for (const [fromMonth, start, count, suffix] of [
+    ["2026-06",1,10," 1st Flash"], ["2026-06",1,20," 1st and 2nd Flash"],
+    ["2026-10",1,20," 1st and 2nd Flash"], ["2026-10",11,20," 2nd Flash"],
+    ["2026-10",21,31," 3rd Flash"], ["2026-10",1,31,""],
+  ]) {
     const indexedDB = new IDBFactory(), workspace = demoWorkspace(), base = workspace.datasets[0];
     workspace.datasets = ["06", "07", "08", "09", "10"].map(month => {
       const end = month === "10" ? count : new Date(2026, Number(month), 0).getDate();
-      const dates = Array.from({ length: end }, (_, i) => `2026-${month}-${String(i + 1).padStart(2, "0")}`);
+      const first = month === "10" ? start : 1;
+      const dates = Array.from({ length: end-first+1 }, (_, i) => `2026-${month}-${String(i + first).padStart(2, "0")}`);
       return { ...base, id: month, from: dates[0], to: dates.at(-1), dates,
-        facts: base.facts.map(f => ({ ...f, date: f.date.replace("2026-06", `2026-${month}`) })) };
+        facts: base.facts.map(f => ({ ...f, date: `2026-${month}-${String(Math.max(first,Math.min(end,+f.date.slice(8)))).padStart(2,"0")}` })) };
     });
     // Inactive full-month data must not override the active October Flash.
     workspace.datasets.push({ ...workspace.datasets[4], id: "inactive", active: false,
@@ -50,13 +55,13 @@ test("production UI carries the last month's Flash into preview, generated mail,
       for (let i = 0; i < 200; i++) { if (check()) return; await new Promise(resolve => setTimeout(resolve, 15)); }
       assert.fail(w.document.body.textContent.slice(-1500) + errors.join(";"));
     };
-    const label = `June'26–October'26 ${flash} Flash`;
+    const label = `${fromMonth === "2026-06" ? "June'26–" : ""}October'26${suffix}`;
     try {
       w.eval(code.replaceAll("import.meta.url", '"https://rx-mail-studio.test/"'));
-    await enterDevice(w);
+      await enterDevice(w);
       await waitFor(() => w.document.querySelectorAll(".queue-table tbody tr").length === 6);
       const from = w.document.querySelector('[aria-label="From month"]');
-      Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, "value").set.call(from, "2026-06");
+      Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, "value").set.call(from, fromMonth);
       from.dispatchEvent(new w.Event("input", { bubbles: true }));
       await waitFor(() => w.document.body.textContent.includes(label));
       const input = w.document.querySelector('[aria-label="To month"]');

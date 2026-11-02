@@ -18,20 +18,42 @@ test("month ranges cross years and label each reporting Flash consistently", () 
   }
   assert.match(defaultEmailTemplate.subject, /\{Generic\} \(\{Brand\}\).*\{Region\}.*\{Period\}/);
 });
-test("automatic cumulative Flashes use only complete coverage in the last selected month", () => {
+test("automatic Flash labels name the complete cycles in the last selected month", () => {
   const dates = (month, count) => Array.from({ length: count }, (_, i) => `${month}-${String(i + 1).padStart(2, "0")}`);
   const earlier = dates("2026-06", 30);
-  for (const [count, suffix] of [[10, " 1st Flash"], [20, " 2nd Flash"], [31, ""]]) {
+  for (const [count, suffix] of [[10, " 1st Flash"], [20, " 1st and 2nd Flash"], [31, ""]]) {
     const available = [...earlier, ...dates("2026-10", count)];
     assert.equal(reportingPeriod("2026-06", "2026-10", "all", available), `June'26–October'26${suffix}`);
     assert.equal(reportingPeriod("2026-10", "2026-10", "all", available), `October'26${suffix}`);
   }
   assert.equal(reportingPeriod("2026-06", "2026-10", "all", earlier), "June'26–October'26", "Do not fall back to an earlier month");
-  assert.equal(reportingPeriod("2026-06", "2026-10", "all", dates("2026-10", 20).slice(10)), "June'26–October'26", "11–20 alone is not cumulative 1–20 coverage");
+  assert.equal(reportingPeriod("2026-06", "2026-10", "all", dates("2026-10", 20).slice(10)), "June'26–October'26 2nd Flash", "11–20 alone is only the second cycle");
   assert.equal(reportingPeriod("2026-06", "2026-10", "all", dates("2026-10", 10).slice(1)), "June'26–October'26", "Do not claim a completed Flash with missing days");
   assert.equal(reportingPeriod("2026-06", "2026-10", "first", dates("2026-10", 31)), "June'26–October'26 1st Flash", "Explicit cycle selections retain their meaning");
-  assert.equal(reportingPeriod("2026-12", "2027-01", "all", dates("2027-01", 20)), "December'26–January'27 2nd Flash");
+  assert.equal(reportingPeriod("2026-12", "2027-01", "all", dates("2027-01", 20)), "December'26–January'27 1st and 2nd Flash");
   assert.equal(reportingPeriod("2026-02", "2026-02", "all", dates("2026-02", 28)), "February'26");
+});
+
+test("all months use 1–10, 11–20 and 21–month end, including leap February", () => {
+  const months = [...reportingMonths('2026-01', '2026-12'), '2028-02'];
+  for (const month of months) {
+    const end = new Date(Date.UTC(+month.slice(0,4), +month.slice(5), 0)).getUTCDate();
+    const cycles = [[1,10],[11,20],[21,end]].map(([start,last]) =>
+      Array.from({length:last-start+1},(_,i)=>`${month}-${String(start+i).padStart(2,'0')}`));
+    const label = reportingPeriod(month);
+    for (const [indices,suffix] of [
+      [[0],'1st Flash'],[[1],'2nd Flash'],[[2],'3rd Flash'],
+      [[0,1],'1st and 2nd Flash'],[[0,2],'1st and 3rd Flash'],[[1,2],'2nd and 3rd Flash'],
+      [[0,1,2],''],
+    ]) {
+      const dates=indices.flatMap(i=>cycles[i]);
+      assert.equal(reportingPeriod(month,month,'all',dates),label+(suffix?` ${suffix}`:''),`${month}: ${indices}`);
+      assert.equal(reportingPeriod(month,month,'all',[...dates,...dates].reverse()),label+(suffix?` ${suffix}`:''),'dates may be unordered and repeated across sources');
+    }
+    for (const [i,cycle] of ['first','second','third'].entries())
+      assert.equal(reportingPeriod(month,month,cycle,cycles.flat()),`${label} ${i+1}${['st','nd','rd'][i]} Flash`);
+    assert.equal(reportingPeriod(month,month,'all',cycles[2].slice(1)),label,'missing days must not claim a complete third Flash');
+  }
 });
 const profile = { generic: "Ketotifen", brand: "Tofen", forms: ["TAB"] };
 const fact = (month, brand, count, day = "05") => ({ date: `${month}-${day}`, generic: "Ketotifen", brand, form: "TAB", count,
