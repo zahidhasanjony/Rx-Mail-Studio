@@ -2,7 +2,7 @@ import type { Dataset, RxFact } from "./types";
 import { uploadDb, importFactBatches } from "./import-staging";
 
 export interface UploadPartMeta { part: number; generic: string; month: string; hash: string; records: number; rx: number; bytes: number }
-export interface UploadManifest { version: 1; records: number; rx: number; parts: UploadPartMeta[] }
+export interface UploadManifest { version: 1 | 2; records: number; rx: number; parts: UploadPartMeta[] }
 export interface UploadJob { id: string; ownerId: string; source: Dataset; manifest: UploadManifest; createdAt: string; batchId?: string; batchIndex?: number }
 export interface UploadPart { importId: string; part: number; payload_text: string }
 export interface UploadPacketPart { part: number; payload: RxFact[] }
@@ -21,11 +21,13 @@ export const UPLOAD_PART_BYTES = 220 * 1024;
 // without sending an escaped copy of the JSON text over the network.
 const factFields: (keyof RxFact)[] = ["date","generic","brand","company","form","doctorCode","doctorName","specialty","acdRegion","acdMpe","acdAse","ccdRegion","ccdMpe","ccdAse","count","sourceRow","sourceRows","sheet"];
 const arrayText = (value: unknown): string => Array.isArray(value) ? "[" + value.map(arrayText).join(", ") + "]" : JSON.stringify(value ?? null);
-const hashUploadFacts = async (facts: RxFact[]) => {
-  const text = arrayText(facts.map(f => factFields.map(key => f[key] ?? null)));
+const hashUploadFacts = async (facts: RxFact[], version: UploadManifest['version']) => {
+  const fields = version === 2 ? [...factFields, 'strength', 'prescriptionKey'] as (keyof RxFact)[] : factFields;
+  const text = arrayText(facts.map(f => fields.map(key => f[key] ?? null)));
   return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", encodeText(text)))).map(x => x.toString(16).padStart(2, "0")).join("");
 };
-export const hashUploadText = async (text: string) => hashUploadFacts(JSON.parse(text));
+// Default to v1 for callers verifying existing saved manifests.
+export const hashUploadText = async (text: string, version: UploadManifest['version'] = 1) => hashUploadFacts(JSON.parse(text), version);
 
 export async function saveUploadJobs(jobs: UploadJob[]) {
   const db = await uploadDb();
@@ -51,7 +53,7 @@ export async function loadUploadJobs(ownerId: string): Promise<UploadJob[]> {
 export async function prepareUpload(source: Dataset, onProgress: (done: number) => void = () => {}): Promise<UploadManifest> {
   if (!source.stagedImportId) throw new Error("Prepared data is missing. Select the workbook again.");
   const db = await uploadDb();
-  const manifest: UploadManifest = { version: 1, records: 0, rx: 0, parts: [] };
+  const manifest: UploadManifest = { version: 2, records: 0, rx: 0, parts: [] };
   try {
     for await (const batch of importFactBatches(source)) {
       let values: string[] = [], bytes = 2, rx = 0;
@@ -59,7 +61,7 @@ export async function prepareUpload(source: Dataset, onProgress: (done: number) 
         if (!values.length) return;
         const payload_text = "[" + values.join(",") + "]";
         const part = manifest.parts.length;
-        const meta: UploadPartMeta = { part, month: batch.month, generic: batch.generic, hash: await hashUploadText(payload_text), records: values.length, rx, bytes };
+        const meta: UploadPartMeta = { part, month: batch.month, generic: batch.generic, hash: await hashUploadText(payload_text, manifest.version), records: values.length, rx, bytes };
         await new Promise<void>((resolve, reject) => {
           const tx = db.transaction("parts", "readwrite");
           tx.objectStore("parts").put({ importId: source.stagedImportId!, part, payload_text } satisfies UploadPart);
@@ -93,7 +95,9 @@ async function* packets(job: UploadJob, acknowledged: Set<number>) {
       });
       if (!row) throw new Error("Prepared data is unavailable on this device. Discard this upload and select the original workbook again.");
       const payload = JSON.parse(row.payload_text) as RxFact[];
-      if (await hashUploadFacts(payload) !== meta.hash) throw new Error("Prepared data is damaged. Discard this upload and select the original workbook again.");
+      if (await hashUploadFacts(payload, job.manifest.version) !== meta.hash) throw new Error("Prepared data is damaged. Discard this upload and select the original workbook again.");
+      if (job.manifest.version === 1 && payload.some(f => f.strength !== undefined || f.prescriptionKey !== undefined))
+        throw new Error("This upload was prepared before the prescription-field fix. Discard this unfinished upload and select the original workbook again.");
       const value = { part: row.part, payload }, size = encodeText(JSON.stringify(value)).length;
       if (size + 2 > UPLOAD_REQUEST_BYTES) throw new Error("An upload batch exceeds the request limit.");
       if (group.length && (bytes + size + 1 > UPLOAD_REQUEST_BYTES - 128 || group.length === 64)) { yield group; group = []; bytes = 2; }

@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { indexedDB, IDBKeyRange } from "fake-indexeddb";
 import { stageFacts, clearStagedImport } from "../src/import-staging";
-import { prepareUpload, runUpload, saveUploadJob, loadUploadJobs, UploadRequestError, UPLOAD_REQUEST_BYTES, type UploadJob, type UploadTransport } from "../src/upload";
+import { prepareUpload, runUpload, saveUploadJob, loadUploadJobs, hashUploadText, UploadRequestError, UPLOAD_REQUEST_BYTES, type UploadJob, type UploadTransport } from "../src/upload";
+import { uploadDb } from '../src/import-staging';
 import type { RxFact, Dataset } from "../src/types";
 Object.assign(globalThis, { indexedDB, IDBKeyRange });
 const fact = (i: number): RxFact => ({ date: '2026-07-01', generic: 'GENERIC ' + i % 60, brand: 'Brand', company: 'Test', form: 'TAB', doctorCode: 'D' + i, doctorName: 'Test ڈاکٹر বাংলা 😀'.repeat(5), specialty: 'Medicine', acdRegion: 'D5', acdMpe: 'D501', ccdRegion: 'D6', ccdMpe: 'D601', count: i % 3 + 1, sourceRow: i + 2, sheet: 'TRD' });
@@ -14,6 +15,43 @@ async function job(count = 6000): Promise<UploadJob> {
   return { id, source, ownerId: 'test-owner', manifest: await prepareUpload(source), createdAt: new Date().toISOString() };
 }
 const instant = async () => {};
+
+test('v2 checksum covers strength and prescription identity while legacy digests remain stable', async () => {
+  const original = fact(1), enriched = { ...original, strength: '20 MG', prescriptionKey: '["D1","Rx 01"]' };
+  const legacy = await hashUploadText(JSON.stringify([original]), 1);
+  assert.equal(await hashUploadText(JSON.stringify([enriched]), 1), legacy);
+  const checksum = await hashUploadText(JSON.stringify([enriched]), 2);
+  assert.notEqual(checksum, legacy);
+  for (const field of ['strength', 'prescriptionKey'])
+    assert.notEqual(await hashUploadText(JSON.stringify([{ ...enriched, [field]: 'changed' }]), 2), checksum);
+});
+
+test('saved v1 jobs resume and formerly invalid enriched v1 jobs explain how to recover', async () => {
+  const j = await job(1);
+  try {
+    const db = await uploadDb();
+    const updatePart = async (payload: RxFact[]) => {
+      const payload_text = JSON.stringify(payload);
+      await new Promise<void>((resolve,reject) => {
+        const tx = db.transaction('parts','readwrite');
+        tx.objectStore('parts').put({importId:j.id,part:0,payload_text});
+        tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);
+      });
+      j.manifest.version=1;
+      j.manifest.parts[0].hash=await hashUploadText(payload_text,1);
+    };
+    try {
+      let sends=0,finishes=0;
+      const transport: UploadTransport = {begin:async()=>({complete:false,uploaded:[]}),send:async()=>{sends++;},finish:async()=>{finishes++;}};
+      await updatePart([fact(0)]);
+      await runUpload(j,transport,new AbortController().signal,()=>{});
+      assert.equal(sends,1);assert.equal(finishes,1);
+      await updatePart([{...fact(0),strength:'20 MG',prescriptionKey:'Rx 1'}]);
+      await assert.rejects(runUpload(j,transport,new AbortController().signal,()=>{}),/Discard this unfinished upload and select the original workbook again/);
+      assert.equal(sends,1);assert.equal(finishes,1,'invalid legacy data cannot activate');
+    } finally { db.close(); }
+  } finally { await clearStagedImport(j.id); }
+});
 
 test('packets combine markets, respect UTF-8 byte caps and use at most two in-flight requests', async () => {
   const j = await job(); let active = 0, peak = 0, requests = 0, finished = false;

@@ -117,6 +117,14 @@ Apply the `dashboard_summaries` migration after `resumable_source_upload`. Its t
 
 ## Mobile source imports and recovery
 
+### Prescription-field upload compatibility
+
+Apply `supabase/migrations/20261102070243_prescription_upload_v2.sql` before deploying the updated client. The importer retains optional `Strength` and `Rx Sl No` information as `strength` and `prescriptionKey`. Upload protocol 2 includes both fields in the accepted payload and its ordered SHA-256 digest. Protocol 1 keeps its original field list and checksum so older clients and valid unfinished uploads continue to work. No saved facts, dashboard summaries, email batches or access policies are rewritten.
+
+An unfinished upload prepared by the affected client may already contain the new fields under a version-1 manifest. Those fields were rejected by the server and were never covered by that manifest's checksum. Discard that unfinished upload in Source files and select the workbook again to prepare a checked version-2 upload. Completed sources remain available; never discard a completed source to recover this error.
+
+`node --import tsx scripts/verify-workbook-upload.mjs /path/to/source.xlsx` runs the actual importer, staged upload and PostgreSQL routines entirely offline. It checks every stored prescription field, total Rx, manifest parts and activation without changing the workbook or cloud data. Multiple workbook paths can be supplied to verify earlier formats.
+
 Source files accepts multiple workbooks through file selection or drag-and-drop. A unique TRD sheet (or the only worksheet) is selected automatically; ambiguous workbooks ask which complete source sheet to use. Dates come from the prescription records. Every generic and competitor brand is retained in both cloud and device workspaces, with no import market picker. Mail target-generic selection remains available for report composition.
 
 One batch review shows each file's dates, Rx count, generic count and exceptions, followed by **Import & Sync**. Invalid rows block the affected file until corrected or removed. Exact duplicates are skipped. A cumulative file supersedes a shorter file only when its date coverage and retained markets include the shorter file. Disjoint phases are both retained. Conflicting overlaps or replacements that would lose saved dates or markets are blocked. Cloud activation rechecks replacement coverage before archiving old sources.
