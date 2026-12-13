@@ -24,6 +24,8 @@ function Empty({ children = 'No records match these filters.' }: {children?:Reac
 function getSaved<T>(key: string, fallback: T): T { try { return JSON.parse(localStorage.getItem(key) || 'null') ?? fallback; } catch { return fallback; } }
 export type AnalysisRoute = { page: 'dashboard'|'prescribers'|'doctor'|'specialty'|'ff'|'targets'; market?: Market; doctor?: string };
 interface Props {
+  comparisonDays?: AnalyticsFact[];
+  choices?: AnalyticsFact[];
   facts: AnalyticsFact[]; ready: boolean; loading: boolean; error?: string; progress: number;
   filters: Filters; onFilters: (v: Filters)=>void; route: AnalysisRoute; onRoute:(v:AnalysisRoute)=>void;
   profiles:BrandProfile[]; hierarchies:Hierarchy[]; storageKey:string; periodLabel:string; from:string; to:string;
@@ -33,7 +35,8 @@ interface Props {
 export default function NativeAnalytics(p: Props) {
   const {facts,filters,onFilters,route,onRoute}=p;
   const selected=useMemo(()=>filterFacts(facts,filters),[facts,filters]);
-  const comparisonDates=useMemo(()=>[...new Set(filterFacts(facts,filters,false).flatMap(f=>Object.keys(f.dailyCounts||{[f.date]:f.count})))],[facts,filters]);
+  const [compare,setCompare]=useState(false);
+  const comparisonDates=useMemo(()=>!compare||p.from===p.to?[]:[...new Set(filterFacts(p.comparisonDays||facts,filters,false).flatMap(f=>Object.keys(f.dailyCounts||{[f.date]:f.count})))],[facts,filters,compare,p.from,p.to,p.comparisonDays]);
   const markets=useMemo(()=>{
     const result=new Map<string,Market>();
     for(const profile of p.profiles) for(const form of profile.forms) { const m={brand:profile.brand,generic:profile.generic,marketKey:preparationMarket(form)};result.set(JSON.stringify(m),m); }
@@ -49,15 +52,15 @@ export default function NativeAnalytics(p: Props) {
   return <div className="analysis-native">
     <nav className="analysis-tabs" aria-label="Analysis pages">{tabs.map(([page,label])=><button key={page} aria-pressed={route.page===page} onClick={()=>onRoute({page})}>{label}</button>)}</nav>
     {p.periodControls}
-    <AnalysisFilters facts={facts} value={filters} onChange={onFilters} disabled={!p.ready} doctor={route.page==='doctor'}/>
+    <AnalysisFilters facts={p.choices||facts} value={filters} onChange={onFilters} disabled={!p.ready} doctor={route.page==='doctor'}/>
     <details><summary>Saved filters</summary><div className="analysis-toolbar"><label className="analysis-control">Preset name<input value={presetName} onChange={e=>setPresetName(e.target.value)} maxLength={60}/></label><button className="analysis-action" onClick={savePreset} disabled={!presetName.trim()}>Save filters</button><label className="analysis-control">Load preset<select value="" onChange={e=>{const s=presets[Number(e.target.value)];if(s){onFilters(s.filters);p.onPresetPeriod(s.from,s.to);}}}><option value="">Choose saved filters</option>{presets.map((s,i)=><option key={s.name} value={i}>{s.name}</option>)}</select></label></div><p className="analysis-muted">Saved on this device for this account.</p></details>
     {notice&&<p role="status">{notice}</p>}
     {p.loading&&<p role="status" className="analysis-notice">Loading doctor and FF analysis… {fmt(p.progress)} records read. The summary remains available.</p>}
     {p.error&&<div className="analysis-notice" role="alert">Detailed analysis unavailable: {p.error} <button className="analysis-action" onClick={p.onRetry}>Retry analysis</button></div>}
-    {p.ready&&facts.some(f=>f.strength==='Not specified')&&<p className="analysis-muted">Some strengths are not specified. Earlier imports need re-importing to recover strength values.</p>}
+    {p.ready&&(p.choices||facts).some(f=>f.strength==='Not specified')&&<p className="analysis-muted">Some strengths are not specified. Earlier imports need re-importing to recover strength values.</p>}
     {route.page!=='dashboard'&&<div className="analysis-toolbar"><button className="analysis-action" onClick={()=>history.back()}>Back</button><strong>{p.periodLabel}</strong></div>}
     {(route.page==='specialty'||route.page==='prescribers')&&<label className="analysis-control">Beximco brand / generic market<select aria-label="Analysis market" value={JSON.stringify(market)} onChange={e=>{const next=JSON.parse(e.target.value) as Market;setChosen(next);onRoute({...route,market:next});}}>{!markets.some(m=>JSON.stringify(m)===JSON.stringify(market))&&<option value={JSON.stringify(market)}>{market.brand} · {market.generic}</option>}{markets.map(m=><option key={JSON.stringify(m)} value={JSON.stringify(m)}>{m.brand} · {m.generic} · {m.marketKey.replace('FORM:','')}</option>)}</select></label>}
-    {p.ready&&<PeriodComparison facts={route.page==='doctor'?selected.filter(f=>doctorKey(f)===route.doctor):route.page==='specialty'||route.page==='prescribers'?selected.filter(f=>inMarket(f,market)):selected} dates={comparisonDates} brand={route.page==='specialty'||route.page==='prescribers'?market.brand:''}/>}
+    {p.ready&&<details className="analysis-panel" open={compare} onToggle={e=>setCompare(e.currentTarget.open)}><summary>Compare equivalent periods</summary>{compare&&<PeriodComparison facts={route.page==='doctor'?selected.filter(f=>doctorKey(f)===route.doctor):route.page==='specialty'||route.page==='prescribers'?selected.filter(f=>inMarket(f,market)):selected} dates={comparisonDates} brand={route.page==='specialty'||route.page==='prescribers'?market.brand:''}/>}</details>}
     {route.page==='dashboard'?p.dashboard:!p.ready?<Empty>{p.loading?'Preparing complete results…':'Analysis is unavailable. Retry to load the selected period.'}</Empty>:<>
       {route.page==='prescribers'&&<PrescriberPage key={JSON.stringify(market)} facts={selected} market={market} onDoctor={openDoctor}/>}
       {route.page==='doctor'&&<DoctorProfile facts={facts} selected={selected} code={route.doctor||''} profiles={p.profiles} storageKey={p.storageKey} from={p.from} to={p.to} hierarchies={p.hierarchies}/>}
@@ -67,8 +70,8 @@ export default function NativeAnalytics(p: Props) {
     </>}
   </div>;
 }
-export function DivisionKpis({ facts, ready }: {facts:AnalyticsFact[];ready:boolean}) {
-  return <section className="analysis-kpis" aria-label="ACD and CCD Rx shares">{divisionShares(facts).map(r=><article className="analysis-kpi" key={r.structure}><span>{r.structure} Rx share</span><strong>{ready?pct(r.share):'…'}</strong><small>{ready?`${fmt(r.own)} Beximco / ${fmt(r.total)} market Rx`:'Loading structure totals'}</small></article>)}</section>;
+export function DivisionKpis({ facts, ready, totals }: {facts:AnalyticsFact[];ready:boolean;totals?:ReturnType<typeof divisionShares>}) {
+  return <section className="analysis-kpis" aria-label="ACD and CCD Rx shares">{(totals||divisionShares(facts)).map(r=><article className="analysis-kpi" key={r.structure}><span>{r.structure} Rx share</span><strong>{ready?pct(r.share):'…'}</strong><small>{ready?`${fmt(r.own)} Beximco / ${fmt(r.total)} market Rx`:'Loading structure totals'}</small></article>)}</section>;
 }
 function PrescriberPage({facts,market,onDoctor}:{facts:AnalyticsFact[];market:Market;onDoctor:(code:string)=>void}) {
   const [brand,setBrand]=useNavigationState('prescriber-brand:'+JSON.stringify(market),'',false),[search,setSearch]=useNavigationState('prescriber-search:'+JSON.stringify(market),'',false),[limit,setLimit]=useState(50);
@@ -150,9 +153,9 @@ function PeriodComparison({facts,dates,brand}:{facts:AnalyticsFact[];dates:strin
   const [first,setFirst]=useState(''),[second,setSecond]=useState('');
   const a=months.includes(first)?first:months.at(-2)||'',b=months.includes(second)?second:months.at(-1)||'';
   const result=comparableMonths(facts,dates,a,b,brand);
-  return <details className="analysis-panel"><summary>Compare equivalent periods</summary>
+  return <>
     {months.length<2?<p className="analysis-muted">Select a range containing at least two months.</p>:<><div className="analysis-toolbar"><label className="analysis-control">Previous month<select value={a} onChange={e=>setFirst(e.target.value)}>{months.map(m=><option key={m}>{m}</option>)}</select></label><label className="analysis-control">Current month<select value={b} onChange={e=>setSecond(e.target.value)}>{months.map(m=><option key={m}>{m}</option>)}</select></label></div>
     {a>=b?<p>Select a current month after the previous month.</p>:!result.days.length?<p>No matching reporting days are available.</p>:<><p className="analysis-muted">Uses the same {result.days.length} day numbers in both months: {result.days.join(', ')}. Missing days are excluded from both sides.</p><Table headers={['Period','Market Rx',(brand||'Beximco')+' Rx','Share']}><tr><td>{a}</td><td>{fmt(result.previous.total)}</td><td>{fmt(result.previous.own)}</td><td>{pct(result.previous.share)}</td></tr><tr><td>{b}</td><td>{fmt(result.current.total)}</td><td>{fmt(result.current.own)}</td><td>{pct(result.current.share)}</td></tr></Table><p>Share change: {result.change===null?'N/A':result.change.toFixed(1)+' percentage points'}</p></>}
     </>}
-  </details>;
+  </>;
 }

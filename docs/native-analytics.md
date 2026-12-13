@@ -11,7 +11,22 @@ filters carry through drill-downs and browser history. Saved filter presets and
 doctor follow-up notes are scoped to the current account and device. They do not
 alter source files and are not synchronized between devices.
 
-The current summary RPC still renders the initial overview. Detailed analytics
+Cloud overview reads verified monthly summaries, with separate product rows for TG
+and competitor pages. The dashboard checks the signed-in user's active sources
+and revision on entry, focus, reconnection and every visible minute. The last
+six months of compact summaries may warm while idle. Summary caches have a
+30-day disk expiry and are isolated from the detailed data budget. A revision
+change invalidates cached selections. Prescribers without additional filters
+request only the selected generic. Complex filters and broad analysis retain
+the complete detailed loader. No comparison runs until expanded.
+
+Apply 20261213052500_dashboard_months.sql first. A private scheduled worker
+checks up to 500 chunks each minute when pg_cron is available. Otherwise run
+rxm_private.prepare_dashboard(500) from a trusted scheduler. Compare prepared
+coverage and product counts against active completed source chunks before
+release. While preparing, overview shows the original summary and retries.
+The private dashboard_clock enabled switch can route clients to the original
+summary and detailed loader. Keep the migration in place for current clients. Detailed analytics
 load independently and are cancellable when changing the period or leaving the
 dashboard. A small cursor-paginated chunk manifest lets three batches of 12
 payloads download concurrently, including single-month selections. Only complete
@@ -87,6 +102,6 @@ effective hierarchy; missing MPE/ASE names are not invented.
 Run `npm run build` then `npm test`. The suite covers existing login, admin-only
 management, upload staging, resume/activation, TG classification, email rendering,
 exports, database authorization, and the added analytic formulas and navigation.
-The dashboards do not require a database migration or permission changes.
+The prepared dashboard requires the migration above.
 Reverting the client commit restores the previous UI. New optional import fields
 are ignored by the previous client, so no source rollback is needed.

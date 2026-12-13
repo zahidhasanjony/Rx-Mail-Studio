@@ -91,6 +91,11 @@ test("compiled login restores the cloud indicator, preserves admin page access a
             return response(1);
           }
           if (url.pathname.endsWith("/rxm_hierarchies")) return response(sample.hierarchies.map(h => ({ payload: h })));
+          if (url.pathname.endsWith("/rxm_dashboard_version")) return response([1,true,sourceRows.filter(d=>d.active).map(d=>d.id).sort()]);
+          if (url.pathname.endsWith("/rxm_dashboard_month")) return response({
+            rows:[["ALLERGY","KETOTIFEN","TOFEN","BEXIMCO",7,"TAB",7,4],["ALLERGY","KETOTIFEN","OTHER","OTHER",3,"TAB",3,1]],
+            choices:[["f","TAB","1 MG"],["s","MEDICINE"],["a","A1","A11","A111"]],days:[[body.from_month+"-01",10,7]]
+          });
           if (url.pathname.endsWith("/rxm_fact_chunks")) return response(sample.datasets.map(d => ({ dataset_id: d.id, payload: d.facts })));
           return response([]);
         }
@@ -153,6 +158,21 @@ test("compiled login restores the cloud indicator, preserves admin page access a
         await waitFor(() => button("Sign out"));
         for (const nav of w.document.querySelectorAll('.sidebar nav,.mobile-bottom')) for (const label of ["Source files","Region hierarchy","Brand library","Sources","Hierarchy"]) assert.ok(![...nav.querySelectorAll('button')].some(b => b.textContent.trim() === label));
         assert.ok(!requests.some(r => r.path.endsWith("/rxm_batches")), "Saved email HTML never blocks sign-in");
+        if(scenario==="restored-member"){
+          const count=path=>requests.filter(r=>r.path.endsWith(path)).length;
+          await waitFor(()=>count("/rxm_fact_chunks")>0);
+          const before=count("/rxm_fact_chunks");
+          button("Dashboard").click();
+          await waitFor(()=>w.document.querySelector(".rx-kpi-share"));
+          assert.match(w.document.querySelector(".analysis-kpis").textContent,/80.0%/);
+          assert.ok(w.document.querySelector('[aria-label="Strength"]').textContent.includes("1 MG"));
+          button("Last 3 months").click();
+          await waitFor(()=>w.document.querySelectorAll(".rx-kpi>strong")[2]?.title==="30");
+          button("Latest month").click();
+          await waitFor(()=>w.document.querySelectorAll(".rx-kpi>strong")[2]?.title==="10");
+          assert.equal(count("/rxm_dashboard_month"),3);
+          assert.equal(count("/rxm_fact_chunks"),before);
+        }
         historyAvailable = true;
         button("Batch history").click();
         await waitFor(() => button("View batch"));

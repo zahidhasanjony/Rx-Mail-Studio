@@ -6,8 +6,8 @@ interface Metadata { key: string; rows: number; saved: number }
 
 // Disposable cache, separate from device-mode source files. Storage failures must
 // not block cloud reads (private browsing, quota, or blocked upgrades).
-export function createAnalyticsCache(name = 'rxm-analytics-v1') {
-  const memory = new Map<string, AnalyticsCacheEntry>();
+export function createAnalyticsCache<T extends {facts: unknown[]} = AnalyticsCacheEntry>(name = 'rxm-analytics-v1', maxAge = MAX_AGE) {
+  const memory = new Map<string, T>();
   let connection: Promise<IDBDatabase | undefined> | undefined;
   let writes = Promise.resolve();
   let generation = 0;
@@ -26,7 +26,7 @@ export function createAnalyticsCache(name = 'rxm-analytics-v1') {
     });
     return connection;
   }
-  function remember(key: string, entry: AnalyticsCacheEntry) {
+  function remember(key: string, entry: T) {
     if (entry.facts.length > MAX_ROWS) return;
     memory.delete(key); memory.set(key, entry);
     let rows = [...memory.values()].reduce((sum, v) => sum + v.facts.length, 0);
@@ -40,7 +40,7 @@ export function createAnalyticsCache(name = 'rxm-analytics-v1') {
     return writes;
   }
   return {
-    async get(key: string): Promise<AnalyticsCacheEntry | undefined> {
+    async get(key: string): Promise<T | undefined> {
       const currentGeneration = generation;
       const cached = memory.get(key);
       if (cached) { memory.delete(key); memory.set(key, cached); return cached; }
@@ -52,8 +52,8 @@ export function createAnalyticsCache(name = 'rxm-analytics-v1') {
           const r = db.transaction('metadata').objectStore('metadata').get(key);
           r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error);
         });
-        if (!meta || Date.now() - meta.saved > MAX_AGE) return undefined;
-        const entry = await new Promise<AnalyticsCacheEntry | undefined>((resolve, reject) => {
+        if (!meta || Date.now() - meta.saved > maxAge) return undefined;
+        const entry = await new Promise<T | undefined>((resolve, reject) => {
           const r = db.transaction('entries').objectStore('entries').get(key);
           r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error);
         });
@@ -62,7 +62,7 @@ export function createAnalyticsCache(name = 'rxm-analytics-v1') {
         return entry;
       } catch { return undefined; }
     },
-    put(key: string, entry: AnalyticsCacheEntry) {
+    put(key: string, entry: T) {
       remember(key, entry);
       if (entry.facts.length > MAX_ROWS) return Promise.resolve();
       return enqueue(db => new Promise<void>((resolve, reject) => {
@@ -76,7 +76,7 @@ export function createAnalyticsCache(name = 'rxm-analytics-v1') {
           let rows = 0, count = 0;
           for (const record of records) {
             rows += record.rows; count++;
-            if (rows > MAX_ROWS || count > MAX_ENTRIES || Date.now() - record.saved > MAX_AGE) {
+            if (rows > MAX_ROWS || count > MAX_ENTRIES || Date.now() - record.saved > maxAge) {
               entries.delete(record.key); metadata.delete(record.key);
             }
           }

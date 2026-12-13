@@ -48,6 +48,10 @@ test('Postgres dashboard caches verified payload counts, protects summaries and 
     await db.query('insert into public.rxm_dashboard_taxonomy values($1,$2)', [therapeuticGroupKey('Ketotifen', 'OTHER', 'OTHER'), 'ANTI-ALLERGY']);
     await db.exec('set role authenticated');
     const call = async (from = '2026-06', to = '2026-07') => (await db.query<{data: [string,string,string,string,number][]}>('select public.rxm_dashboard($1,$2) data', [from, to])).rows[0].data;
+    await db.exec('reset role;select rxm_private.prepare_dashboard();set role authenticated');
+    const prepared = async () => (await db.query<{v:{rows:unknown[][]}}>("select public.rxm_dashboard_month('2026-06',(public.rxm_dashboard_version()->>0)::bigint,false) v")).rows[0].v;
+    assert.equal((await prepared()).rows.reduce((n,r)=>n+Number(r[4]),0),40);
+    assert.ok(!JSON.stringify(await prepared()).includes('private'));
     const rows = await call();
     assert.equal(rows.reduce((n,r) => n + Number(r[4]), 0), 90);
     assert.ok(rows.every(r => r[0] === 'ANTI-ALLERGY'));
@@ -79,7 +83,9 @@ test('Postgres dashboard caches verified payload counts, protects summaries and 
     assert.equal((await call()).reduce((n,r)=>n+Number(r[4]),0),40);
     await db.exec(`reset role;update public.rxm_fact_chunks set payload='[{"brand":"TOFEN","company":"BEXIMCO","count":5}]' where dataset_id='${june}';set role authenticated`);
     assert.equal((await call()).reduce((n,r)=>n+Number(r[4]),0),5,'payload replacement refreshes the cache');
+    assert.equal(await prepared(),null);
     await db.exec('reset role;set role anon');
+    await assert.rejects(prepared(),/permission denied/);
     await assert.rejects(call(),/permission denied/);
     await assert.rejects(assign('ANALGESIC'),/permission denied/);
     await assert.rejects(db.exec('select public.rxm_dashboard_tg_options()'),/permission denied/);

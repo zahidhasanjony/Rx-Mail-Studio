@@ -8,7 +8,7 @@ import { createAnalyticsCache, type AnalyticsCacheEntry } from './analytics-cach
 interface ChunkRef { id: number; dataset_id: string; month: string }
 interface Chunk extends ChunkRef { payload: RxFact[] }
 interface Reader {
-  manifest(ids: string[], months: string[], cursor: number, signal: AbortSignal): Promise<ChunkRef[]>;
+  manifest(ids: string[], months: string[], cursor: number, signal: AbortSignal, generic?: string): Promise<ChunkRef[]>;
   chunks(ids: number[], signal: AbortSignal): Promise<Chunk[]>;
 }
 const partitionKey = (id: string, month: string) => JSON.stringify([id, month]);
@@ -37,7 +37,7 @@ export function createAnalyticsLoader(reader: Reader, cache = createAnalyticsCac
   let last: { key: string; facts: Map<string, RxFact[]> } | undefined;
   return {
     clear() { generation++; last = undefined; return cache.clear(); },
-    async load(datasets: Dataset[], from: string, to: string, signal: AbortSignal, progress: (count: number) => void, owner: string): Promise<Dataset[]> {
+    async load(datasets: Dataset[], from: string, to: string, signal: AbortSignal, progress: (count: number) => void, owner: string, generic?:string): Promise<Dataset[]> {
       const currentGeneration = generation;
       const check = () => { if (signal.aborted || generation !== currentGeneration) throw new DOMException('Cancelled', 'AbortError'); };
       check();
@@ -45,7 +45,7 @@ export function createAnalyticsLoader(reader: Reader, cache = createAnalyticsCac
       const months = reportingMonths(from, to);
       const parts = sources.flatMap(d => months.filter(m => m >= d.from.slice(0, 7) && m <= d.to.slice(0, 7)).map(month => ({
         id: d.id, month, key: partitionKey(d.id, month),
-        cacheKey: JSON.stringify(['v1', owner, d.id, d.hash, d.importedAt, d.from, d.to, month]),
+        cacheKey: JSON.stringify(['v2', owner,generic, d.id, d.hash, d.importedAt, d.from, d.to, month]),
       })));
       const selectionKey = JSON.stringify([owner, from, to, parts.map(p => p.cacheKey)]);
       if (last?.key === selectionKey) return sources.map(d => ({ ...d, facts: last!.facts.get(d.id) || [] }));
@@ -64,7 +64,7 @@ export function createAnalyticsLoader(reader: Reader, cache = createAnalyticsCac
         // Small IDs first; payload requests no longer wait for the previous payload.
         // Continue to an empty page even when the server imposes a lower row limit.
         while (true) {
-          const page = await reader.manifest(ids, neededMonths, cursor, signal); check();
+          const page = await reader.manifest(ids, neededMonths, cursor, signal,generic); check();
           if (!page.length) break;
           const next = page.at(-1)!.id;
           if (next <= cursor) throw new Error('Analysis pagination did not advance. Retry analysis.');

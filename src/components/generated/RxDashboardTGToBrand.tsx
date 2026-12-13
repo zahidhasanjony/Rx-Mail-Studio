@@ -9,6 +9,7 @@ import { CompetitorRxShare } from './CompetitorRxShare';
 import { preparationLabel } from '../../preparations';
 import './RxDashboardTGToBrand.css';
 export interface RxDashboardProps {
+  selection?: [string,(value:string)=>void];
   rows: DashboardRow[];
   months: string[];
   from: string;
@@ -56,9 +57,10 @@ export function RxDashboardView({
   onMail,
   tgOptions = [],
   tgOptionsError,
-  onAssignTG, hidePeriod, onPrescribers, extraKpis
+  selection, onAssignTG, hidePeriod, onPrescribers, extraKpis
 }: RxDashboardProps) {
-  const [tg, setTG] = useNavigationState('dashboard-tg',''),
+  const internal = useNavigationState(selection?'dashboard-unused':'dashboard-tg','');
+  const [tg,setTG]=selection||internal,
     [search, setSearch] = useState(''),
     [sort, setSort] = useState('rx'),
     [section, setSection] = useState('overview');
