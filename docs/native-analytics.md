@@ -105,3 +105,34 @@ exports, database authorization, and the added analytic formulas and navigation.
 The prepared dashboard requires the migration above.
 Reverting the client commit restores the previous UI. New optional import fields
 are ignored by the previous client, so no source rollback is needed.
+
+## Prepared specialty, field force and targeting
+
+Cloud Specialty, Field force and Doctor targeting use rxm_analysis and private
+analysis_chunks rather than browser hydration. The browser retrieves result rows,
+filter choices and the active revision. Specialty retains the full doctor benchmark
+before product filters. FF uses independent structures and distinct range doctors.
+Target candidates preserve forms, strength variants and the latest two observed
+market months. Each brand market is computed separately. The parent stores child
+cache references and ranks the complete eligible population before pagination.
+Only 50 targets are requested for display. Export requests every matching page.
+Doctor profiles and prescriber drilldowns request their scoped records on demand.
+
+Apply all 2026121310 through 2026121311 migrations in filename order. The private
+preparation job checks 500 chunks per minute. The result worker checks the queue
+every ten seconds with an advisory lock and a bounded number of jobs. New or
+uncached combinations show Preparing complete results while the worker runs.
+They may take longer than a cached selection. Timeouts never fall back to large
+browser downloads. Source changes invalidate results through dashboard revision.
+Profile forms and variants are part of the query key. Hierarchy labels use the
+current effective hierarchy. Sign-out clears browser analysis caches.
+
+The projection keeps compact positional fields and product lookup information.
+Original chunks, upload verification and saved emails are unchanged. Missing
+projection rows block results until preparation is complete. Every existing
+active chunk was reconciled against its original record count and Rx total.
+
+advanced_modes in rxm_private.dashboard_clock independently enables specialty,
+ff and targets. Setting a mode false restores that tab to the existing complete
+loader after the revision check. Keep database functions for current clients.
+Do not remove prescription sources to roll back a client release.

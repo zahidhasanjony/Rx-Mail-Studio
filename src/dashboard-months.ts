@@ -14,10 +14,12 @@ const cache=createAnalyticsCache<{facts:Product[],data:Month}>('rxm-overview-v1'
 const pending=new Map<string,Promise<Month|null>>();
 let generation=0;
 export function clearMonths(){generation++;hot.clear();pending.clear();return cache.clear();}
+export let advancedModes:Record<string,boolean>={};
 export async function version(active:string[]){
  const {error,data}=await supabase!.rpc('rxm_dashboard_version');
  if(error)throw new Error(error.message);
  if(JSON.stringify(active.sort())!==JSON.stringify(data[2]))throw new Error('Sources changed. Reopen the workspace to refresh.');
+ advancedModes=data[3]||{};
  return data[1]?Number(data[0]):0;
 }
 export function getMonth(owner:string,rev:number,month:string,expanded:boolean){

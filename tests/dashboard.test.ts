@@ -56,6 +56,15 @@ test('Postgres dashboard caches verified payload counts, protects summaries and 
     await db.exec('reset role');
     assert.equal((await db.query<{n:number}>('select count(*)::int n from rxm_private.dashboard_month_cache')).rows[0].n,4);
     await db.exec('set role authenticated');
+    await db.exec('reset role;select rxm_private.prepare_analysis(100);set role authenticated');
+    const advanced=async(kind:string)=> (await db.query<{v:{rows:{generic:number;doctors:number;brand:number}[]}}>("select public.rxm_analysis(jsonb_build_object('from','2026-06','to','2026-07','revision',(public.rxm_dashboard_version()->>0)::bigint,'kind',$1::text,'brand','TOFEN')) v",[kind])).rows[0].v;
+    await advanced('specialty');
+    await db.exec('reset role;select rxm_private.work_analysis();set role authenticated');
+    const specialty=await advanced('specialty');
+    assert.equal(Number(specialty.rows[0].generic),90);
+    assert.equal(Number(specialty.rows[0].brand),30);
+    assert.equal(Number(specialty.rows[0].doctors),2);
+    await assert.rejects(db.exec('select * from rxm_private.analysis_chunks'),/permission denied/);
     const rows = await call();
     assert.equal(rows.reduce((n,r) => n + Number(r[4]), 0), 90);
     assert.ok(rows.every(r => r[0] === 'ANTI-ALLERGY'));

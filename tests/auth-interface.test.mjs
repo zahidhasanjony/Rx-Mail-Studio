@@ -91,6 +91,13 @@ test("compiled login restores the cloud indicator, preserves admin page access a
             return response(1);
           }
           if (url.pathname.endsWith("/rxm_hierarchies")) return response(sample.hierarchies.map(h => ({ payload: h })));
+          if (url.pathname.endsWith("/rxm_analysis")){
+            const q=body.q;
+            if(q.kind==='specialty')return response({rows:[{specialty:'MEDICINE',doctors:2,generic:10,brand:7,gp:2,bp:1}],standing:[]});
+            if(q.kind==='ff')return response({rows:[{code:'A1',total:10,own:7,doctors:2,own_doctors:1}],preparations:[]});
+            if(q.kind==='targets')return response({total:1,rows:[{code:'D1',name:'Doctor Test',specialty:'MEDICINE',target:'TOFEN',target_generic:'KETOTIFEN',total:10,own:0,priority:0,declining:false,assignments:[],brands:[]}]});
+            return response({rows:[]});
+          }
           if (url.pathname.endsWith("/rxm_dashboard_version")) return response([1,true,sourceRows.filter(d=>d.active).map(d=>d.id).sort()]);
           if (url.pathname.endsWith("/rxm_dashboard_month")) return response({
             rows:[["ALLERGY","KETOTIFEN","TOFEN","BEXIMCO",7,"TAB",7,4],["ALLERGY","KETOTIFEN","OTHER","OTHER",3,"TAB",3,1]],
@@ -172,6 +179,16 @@ test("compiled login restores the cloud indicator, preserves admin page access a
           await waitFor(()=>w.document.querySelectorAll(".rx-kpi>strong")[2]?.title==="10");
           assert.equal(count("/rxm_dashboard_month"),3);
           assert.equal(count("/rxm_fact_chunks"),before);
+          button("Specialty & productivity").click();
+          await waitFor(()=>w.document.querySelector('.analysis-table tbody tr')?.textContent.includes('MEDICINE'));
+          button("Field force").click();
+          await waitFor(()=>w.document.querySelector('.analysis-table tbody tr')?.textContent.includes('A1'));
+          button("Doctor targeting").click();
+          await waitFor(()=>w.document.querySelector('.analysis-table tbody tr')?.textContent.includes('Doctor Test'));
+          assert.equal(count("/rxm_fact_chunks"),before);
+          button("Rx dashboard").click();
+          await waitFor(()=>w.document.querySelector('.rx-kpi-share'));
+
         }
         historyAvailable = true;
         button("Batch history").click();

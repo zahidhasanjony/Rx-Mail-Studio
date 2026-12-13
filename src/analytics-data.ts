@@ -1,3 +1,4 @@
+import {clearAdvanced} from './AdvancedAnalytics';
 import {clearMonths} from './dashboard-months';
 import { supabase } from './cloud-client';
 import { createAnalyticsLoader } from './analytics-loader';
@@ -20,5 +21,5 @@ const loader = createAnalyticsLoader({
     return result.data || [];
   },
 });
-export const clearAnalyticsCache = () => Promise.all([loader.clear(),clearMonths()]);
+export const clearAnalyticsCache = () => Promise.all([loader.clear(),clearMonths(),clearAdvanced()]);
 export const loadAnalytics = loader.load;

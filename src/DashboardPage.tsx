@@ -1,4 +1,5 @@
-import {getMonth,range,warmed,version,type Prepared} from './dashboard-months';
+import {supabase} from './cloud-client';
+import {getMonth,range,warmed,version,advancedModes,type Prepared} from './dashboard-months';
 import {share} from './analytics-model';
 import { useEffect, useMemo, useState } from 'react';
 import type { Dataset, BrandProfile, Hierarchy } from './types';
@@ -26,7 +27,8 @@ export default function DashboardPage({ datasets, mode, canEdit, profiles = [], 
   const sourceVersion = datasets.map(d => [d.id, d.active, d.hash, d.importedAt, d.from, d.to].join(':')).sort().join('|');
   const [tg,setTG]=useNavigationState('dashboard-tg','');
   const hasFilters=Object.values(filters).some(Boolean);
-  const expanded=!!tg||route.page!=='dashboard'||hasFilters;
+  const advanced=advancedModes[route.page]!==false&&['specialty','ff','targets'].includes(route.page);
+  const expanded=!advanced&&(!!tg||route.page!=='dashboard'||hasFilters);
   const [revision,setRevision]=useState<{source:string;rev:number;error?:string}>();
   useEffect(()=>{
     if(mode!=='cloud')return;
@@ -56,15 +58,27 @@ export default function DashboardPage({ datasets, mode, canEdit, profiles = [], 
   const [savedNotice, setSavedNotice] = useState('');
   const current=remote.key===requestKey;
   const prepared=current?remote.prepared:undefined;
-  const quick=!!prepared&&!hasFilters&&route.page==='dashboard';
+  const quick=!!prepared&&(advanced||!hasFilters&&route.page==='dashboard');
   const needDetails=mode==='cloud'&&current&&!remote.pending&&!remote.error&&!revision?.error&&!quick;
   const generic=prepared&&!hasFilters&&route.page==='prescribers'&&route.market?normalize(route.market.generic):undefined;
-  const detailKey=JSON.stringify([requestKey,generic]);
+  const detailKey=JSON.stringify([requestKey,generic,route.page,route.market,route.doctor]);
   const [details, setDetails] = useState<{key:string;datasets:Dataset[];error?:string}>({key:'',datasets:[]}), [detailProgress,setDetailProgress]=useState(0);
   useEffect(() => {
     if(!needDetails||!from||!to)return;
     let alive=true;const controller=new AbortController();setDetailProgress(0);
-    loadAnalytics(datasets,from,to,controller.signal,n=>{if(alive)setDetailProgress(n);},owner+"|"+rev,generic)
+    const scopeFacts=rev&&(route.page==='doctor'||route.page==='prescribers')?
+      (async()=>{
+       while(true){
+        controller.signal.throwIfAborted();
+        const {data,error}=await supabase!.rpc('rxm_analysis',{q:{kind:'facts',from,to,revision:rev,doctor:route.page==='doctor'?route.doctor:'',generic:route.market?.generic||generic||''}}).abortSignal(controller.signal);
+        if(error)throw new Error(error.message);
+        if(data.pending){await new Promise(resolve=>setTimeout(resolve,2500));continue;}
+        return {data};
+       }
+      })().then(({data})=>{
+        return datasets.map(d=>({...d,facts:data.rows.filter((f:import('./analytics-model').AnalyticsFact)=>f.datasetId===d.id)}));
+      }):loadAnalytics(datasets,from,to,controller.signal,n=>{if(alive)setDetailProgress(n);},owner+"|"+rev,generic);
+    Promise.resolve(scopeFacts)
       .then(data=>{if(alive)setDetails({key:detailKey,datasets:data});})
       .catch(e=>{if(alive)setDetails({key:detailKey,datasets:[],error:(e as Error).message});});
     return()=>{alive=false;controller.abort();};
@@ -165,7 +179,7 @@ export default function DashboardPage({ datasets, mode, canEdit, profiles = [], 
   },[quick,prepared,detailReady,mode,details.datasets,datasets,from,to,mappings,rows]);
   const facts=factResult.facts;
   const selected=useMemo(()=>filterFacts(facts,filters),[facts,filters]);
-  const filteredRows=useMemo(()=>hasFilters?summaryRows(selected):[],[hasFilters,selected]);
+  const filteredRows=useMemo(()=>hasFilters&&!advanced?summaryRows(selected):[],[hasFilters,selected]);
   const periodChange=(from:string,to:string,range:boolean)=>{setSavedNotice('');setScope({from,to,range});};
   const shortcut=(n:number)=>{
     const date=new Date(latest+'-01T00:00:00Z');
@@ -195,7 +209,7 @@ export default function DashboardPage({ datasets, mode, canEdit, profiles = [], 
       return <DivisionKpis ready={detailReady&&!factResult.error} facts={selected.filter(f=>market?inMarket(f,market):!group||normalize(f.tg)===normalize(group))}/>;
     }}
     onRetry={() => setRetry(n => n + 1)} onPeriodChange={periodChange}/>;
-  return <NativeAnalytics comparisonDays={generic?prepared?.daily:undefined} choices={quick||generic?prepared?.choices:undefined} facts={facts} ready={detailReady&&!factResult.error} loading={!!from&&(waiting&&expanded||needDetails&&details.key!==detailKey)} error={(route.page!=='dashboard'&&error)||factResult.error||(details.key===detailKey?details.error:undefined)} progress={detailProgress}
+  return <NativeAnalytics advanced={mode==='cloud'&&advanced&&rev?{owner,revision:rev}:undefined} comparisonDays={generic?prepared?.daily:undefined} choices={quick||generic?prepared?.choices:undefined} facts={facts} ready={detailReady&&!factResult.error} loading={!!from&&(waiting&&expanded||needDetails&&details.key!==detailKey)} error={(route.page!=='dashboard'&&error)||factResult.error||(details.key===detailKey?details.error:undefined)} progress={detailProgress}
     filters={filters} onFilters={setFilters} route={route} onRoute={setRoute} profiles={analyticsProfiles} hierarchies={hierarchies} storageKey={'rxm-analysis:'+mode+':'+owner}
     periodLabel={from?reportingPeriod(from,to,'all',metadata.dates):'No active sources'} from={from} to={to} periodControls={periodControls} dashboard={dashboard} dates={metadata.dates}
     onRetry={()=>{clearAnalyticsCache();setRetry(n=>n+1);}} onPresetPeriod={(from,to)=>periodChange(from,to,from!==to)}/>;
